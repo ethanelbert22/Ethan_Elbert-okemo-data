@@ -1,0 +1,15 @@
+project:
+  type: website
+
+website:
+  title: "Okemo Onboarding NBA Analysis"
+  navbar:
+    left:
+      - text: "Engineering Notebook"
+        href: qmd/engineering.qmd
+      - text: "Report"
+        href: qmd/report.qmd
+
+format:
+  html:
+    theme: cosmo

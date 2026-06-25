@@ -1,0 +1,198 @@
+---
+title: "Data Engineering"
+author: "Ethan Elbert"
+format: html
+---
+
+This code chunk finds the root of the git repo being used and sets it as the working directory. 
+```{python}
+import os
+from pathlib import Path
+import duckdb
+
+_project_root = Path.cwd()
+
+while not (_project_root / ".git").exists():
+    _project_root = _project_root.parent
+    if _project_root == _project_root.parent:
+        raise RuntimeError(".git not found — are you inside the repo?")
+
+os.chdir(_project_root)
+print(os.getcwd())
+```
+
+Importing pandas and reading the dataset into memory.
+```{python}
+import pandas as pd
+df = pd.read_csv("Data/raw/all_seasons.csv")
+df.head()
+```
+
+Creating info.parquet
+```{python}
+csv_path = Path("Data/raw/all_seasons.csv")
+parquet_path = Path("Data/info.parquet")
+
+con = duckdb.connect()
+
+con.execute(f"COPY (SELECT * FROM read_csv_auto('{csv_path}')) TO '{parquet_path}' (FORMAT 'parquet')")
+```
+
+Using DuckDB to read the parquet file
+
+```{python}
+from pathlib import Path
+import duckdb
+
+path = Path("Data/info.parquet")
+con = duckdb.connect()
+
+con.execute(f"""
+  CREATE OR REPLACE VIEW zoning AS 
+  SELECT * FROM read_parquet('{path}')
+""")
+
+df = con.execute("SELECT * FROM zoning").df()
+df.head()
+
+
+```
+
+Using Pandas and SQL to examine the data
+
+```{python}
+df.columns.tolist()
+con.execute("""
+  DESCRIBE zoning
+""").df()
+```
+
+value counts for team abbreviations
+```{python}
+df["team_abbreviation"].value_counts()
+```
+
+Value counts for colleges
+```{python}
+df["college"].value_counts()
+```
+
+Translating height from cm to in
+```{python}
+df["height_in"] = df["player_height"] / 2.54
+df[["player_height", "height_in"]].head()
+```
+
+Translating weight from kg to lbs
+
+```{python}
+df["weight_lb"] = df["player_weight"] * 2.20462
+df[["player_weight", "weight_lb"]].head()
+```
+
+General sense of the data:
+
+This dataset contains information about every player in the NBA from 1996 to 2023. It includes their name, team, height in cm, weight in kg, college attended, country of origin, the year, round, and pick they were selected with in the draft. It also includes statistics from the selected season. I've translated the height and weight columns into imperial units because that's what I'm used to dealing with.
+
+Histogram distribution of points per game
+
+```{python}
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+plt.figure(figsize=(8,5))
+
+sns.histplot(df["pts"], bins = 20)
+
+plt.title("Distribution of Points Per Game")
+plt.xlabel("Points Per Game")
+plt.ylabel("Frequency") 
+
+plt.show()
+```
+As I expected, points per game is right skewed, with most players averaging between 0 and 10 points per game. It's incredibly rare for a player to average much more than 20 points per game. I found it interesting how few players there are in the first bin, but I suppose it makes sense, as almost any player who gets minutes on the court will score a few points per game. This means that players who don't get into a game are not included in the dataset instead of having them register 0s across the board. 
+
+Height vs rebounds per game plot
+
+```{python}
+plt.figure(figsize=(8,5))
+
+sns.scatterplot(data=df, x="height_in", y="reb")
+
+plt.title("Height vs Rebounds Per Game")
+plt.xlabel("Height (in)")
+plt.ylabel("Rebounds Per Game")
+
+plt.show()
+```
+
+I expected this one to be more correlated than it is. There's definitely a visible correlation there, but I wasn't factoring in how many tall players aren't actually getting in the game. 
+
+Splitting data up:
+I'm splitting the data up into three different sets: a player demographic dataset, a player performance dataset, and a player physical attributes dataset. The demographic dataset will include the player's name, team, college, country of origin, and the year, round, and pick they were selected with in the draft. The performance dataset will include the player's stats. The physical attributes dataset will include the player's height in inches and weight in pounds. All datasets will include the player's name as a key to rejoin them later if needed.
+
+```{python}
+con.execute("""
+  CREATE OR REPLACE VIEW player_demographics AS 
+  SELECT 
+    player_name, 
+    team_abbreviation, 
+    college, 
+    country, 
+    season, 
+    draft_year, 
+    draft_round, 
+    draft_number
+  FROM zoning
+""")
+con.execute("""
+  COPY player_demographics 
+  TO 'Data/player_demographics.parquet' 
+  (FORMAT 'parquet')
+""")
+```
+
+```{python}
+con.execute("""
+  CREATE OR REPLACE VIEW player_performance AS 
+  SELECT 
+    player_name, 
+    gp,
+    pts,
+    reb,
+    ast,
+    net_rating,
+    oreb_pct,
+    dreb_pct,
+    usg_pct,
+    ts_pct, 
+    ast_pct,
+    season
+  FROM zoning
+""")
+con.execute("""
+  COPY player_performance
+  TO 'Data/player_performance.parquet'
+  (FORMAT 'parquet')
+""")
+```
+
+```{python}
+con.execute("""
+  CREATE OR REPLACE VIEW player_physical_attributes AS 
+  SELECT 
+    player_name, 
+    player_height / 2.54 AS height_in,
+    player_weight * 2.20462 AS weight_lb,
+    season
+  FROM zoning
+""")
+#This doesn't seem like the most efficient way to do this but I kept getting bugs when I tried to do the conversion in pandas and then write the parquet file, so I just did it in SQL instead.
+con.execute("""
+  COPY player_physical_attributes
+  TO 'Data/player_physical_attributes.parquet'
+  (FORMAT 'parquet')
+""")
+```
+
+A table is a phsyically stored dataset, while a view is a virtual table that gets recalculated every time it's run. Tables are better for larger datasets that don't need to be updated often, giving you better performance. Views are better for smaller datasets that need to be repeatedly updated, as they don't take up any physical storage and can be processed relatively quickly. 

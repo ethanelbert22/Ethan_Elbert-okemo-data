@@ -1,0 +1,222 @@
+---
+title: "Data Analysis Report"
+author: "Ethan Elbert"
+format:
+  html: default
+  pdf: default
+---
+
+I copied this over from engineering.qmd. It still finds the root of the git repo being used and sets it as the working directory.
+```{python}
+import os
+from pathlib import Path
+import duckdb
+con = duckdb.connect()
+_project_root = Path.cwd()
+
+while not (_project_root / ".git").exists():
+    _project_root = _project_root.parent
+    if _project_root == _project_root.parent:
+        raise RuntimeError(".git not found — are you inside the repo?")
+
+os.chdir(_project_root)
+print(os.getcwd())
+```
+
+```{python}
+import pandas as pd
+df = pd.read_csv("Data/raw/all_seasons.csv")
+df.head()
+
+```
+
+Question 1: Which players average the most points + rebounds + assists per game across the dataset?
+
+Expectation: I expect to see players with high usage rates on top of the list, like Russell Westbrook, Luka Doncic, and James Harden.
+
+using sql
+
+```{python}
+
+con.execute("""
+    CREATE OR REPLACE TABLE all_seasons AS
+    SELECT * FROM 'Data/raw/all_seasons.csv'
+""")
+
+pra = con.execute("""
+    SELECT 
+        player_name,
+        season,
+        pts + reb + ast AS pra
+    FROM all_seasons
+    ORDER BY pra DESC
+    LIMIT 15
+""").df()
+
+pra
+```
+
+using pandas 
+
+```{python}
+df["pra"] = df["pts"] + df["reb"] + df["ast"]
+
+pra_pd = (
+    df[["player_name", "season", "pra"]]
+    .sort_values("pra", ascending=False)
+    .head(15)
+)
+pra_pd
+``` 
+
+Question 2: How correlated are usage % and PRA (points + rebounds + assists) per game?
+
+Expectation: I expect to see a relatively strong positive correlation between usage and PRA, probably somewhere in the .6 - .7 range.
+
+using sql
+
+```{python}
+q2_sql = con.execute("""
+    SELECT 
+        usg_pct,
+        pts + reb + ast AS pra
+    FROM all_seasons
+    WHERE usg_pct IS NOT NULL
+""").df()
+
+q2_sql
+con.execute("""
+    SELECT corr(usg_pct, pts + reb + ast) AS correlation
+    FROM all_seasons
+    WHERE usg_pct IS NOT NULL
+""").df()
+
+```
+
+using pandas
+
+```{python}
+df["pra"] = df["pts"] + df["reb"] + df["ast"]
+
+q2_pd = df[["usg_pct", "pra"]].dropna()
+q2_pd
+q2_pd.corr().loc["usg_pct", "pra"]
+
+
+```
+
+Question 3: How correlated are usage % and net rating?
+
+Expectation: I'd expect a slight positive correlation between usage and net rating, but I'm not sure how strong it will be. Usually better players get the ball more, but they also are more prone to turnovers and bad shots due to their volume. Lower usage players have the luxury of taking only efficient shots, which could lead to higher net ratings.
+
+using sql
+
+```{python}
+q3_sql = con.execute("""
+    SELECT corr(usg_pct, net_rating) AS correlation
+    FROM all_seasons
+    WHERE usg_pct IS NOT NULL
+      AND net_rating IS NOT NULL
+""").df()
+
+q3_sql
+
+```
+
+using pandas
+
+
+```{python}
+q3_pd = df[["usg_pct", "net_rating"]].dropna()
+q3_pd.corr().loc["usg_pct", "net_rating"]
+
+
+```
+
+Plots:
+
+Usage percentage histogram
+```{python}
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+fig, ax = plt.subplots(figsize=(8, 6))
+
+sns.histplot(
+    data=df,
+    x="usg_pct",
+    bins=30,
+    kde=True,
+    color="steelblue",
+    ax=ax
+)
+
+ax.set_title("Distribution of Usage Percentage")
+ax.set_xlabel("Usage Percentage")
+ax.set_ylabel("Count")
+
+plt.show()
+
+
+```
+
+Usage vs Points Per Game scatter plot with regression line
+
+```{python}
+fig, ax = plt.subplots(figsize=(8, 6))
+
+sns.scatterplot(
+    data=df,
+    x="usg_pct",
+    y="pts",
+    alpha=0.6,
+    ax=ax
+)
+
+sns.regplot(
+    data=df,
+    x="usg_pct",
+    y="pts",
+    scatter=False,
+    color="red",
+    ax=ax
+)
+
+ax.set_title("Relationship Between Usage Percentage and Points Per Game")
+ax.set_xlabel("Usage Percentage")
+ax.set_ylabel("Points Per Game (PPG)")
+
+plt.show()
+
+
+```
+
+
+```{python}
+import numpy as np
+
+# Select numeric columns only
+numeric_df = df.select_dtypes(include=[np.number]).dropna()
+
+corr = numeric_df.corr()
+
+fig, ax = plt.subplots(figsize=(12, 10))
+
+sns.heatmap(
+    corr,
+    cmap="coolwarm",
+    center=0,
+    annot=False,
+    square=True,
+    ax=ax
+)
+
+ax.set_title("Correlation Heatmap of NBA Player Statistics")
+
+plt.show()
+
+```
+
+5. Conclusion:
+
+I was shocked by how weak some of the correlations were. I expected usage to be more correlated with PRA and net rating than it was, and in the heat map graph at the end it was shocking to me how few of the stats are correlated with each other. For example, true shooting percentage is just as correlated with games played as it is with points per game. The only stats that are highly correlated with each other are height and weight and points and pra (a stat I added to the dataset that is a sum of points, rebounds, and assists).
