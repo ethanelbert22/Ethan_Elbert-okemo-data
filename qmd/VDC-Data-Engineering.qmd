@@ -1,0 +1,153 @@
+# Getting Started
+
+Vision.md Notes
+
+Purpose is to help Vermonters make better decisions using data. Our emphasis is on accessibility.
+
+Minimum Viable Product:
+
+Customizable reports that show the user key information about a Vermont town. 
+Mapping/searching system
+Customized Reports on specific areas
+
+##Backend Notes
+
+All the data acquisition, processing, etc is handled on the backend
+
+Data folder: 
+
+Parquet files are stored in the _Processed folder, tables are auto-named
+
+Code folders:
+api: 
+built with fastAPI, divided into models, routes, schema.json, main.py
+
+build folder:
+scripts that clean data and turn in sql tables, and a script that converts parquet files to a permanent database
+
+data_collection, logger, notebooks, query all self-explanatory 
+
+environment.yml: defines the conda environment for running backend code. "Probably way too big at this point" Slimming it down could be a job for me
+
+app-utils: Legacy code waiting to be migrated.
+
+Frontend notes
+
+Built with Next.js and npm
+
+Public folder:
+data holds temporary hardcoded data to be moved to api
+images holds icons and static assets
+
+src folder:
+app: contains page-level components and global layout 
+
+components: contains reusable react components
+
+context: "50% ai slop" (another thing I could clean up)
+
+data: currently just some names.
+
+lib: big projects that get imported directly in 
+
+markdown: markdown files
+
+utils: "a place to turn some items into others." another thing I could clean up
+
+Cascading filter notes:
+
+the cascading filter just blocks impossible combinations of filters. It reduces noise when searching, making it easier for the user, as well as reducing the number of queries to the backend.
+
+# Getting Familiar
+
+1. Zoning.py:
+
+Four functions:
+process_zoning_data: wrapper for cleaning, color, tooltip functions
+clean_zoning_pdf: formats columns for tooltip display and prunes unnecessary columns
+add_zoning_tooltip: attaches tooltip metadata to each zoning feature
+compute_acreage_metrics: calculates summary stats 
+
+How tooltips are generated:
+1. selects district name, district type, and acreage
+2. formats acreage into a clean string
+3. maps labels to columns 
+4. attaches tooltip metadata to each row
+
+2. Data_Engineering:
+
+Goals:
+Clean, orderly, reproducible code
+LLM layering
+Follow tidy data principles
+
+Steps:
+Collection, Build, Query and Fitler, API
+
+Schema.json:
+
+controls how datasets can be filtered and joined, what columns exist, what order filters appear in, how joins are performed, etc. 
+
+Filters:
+
+All filter metadata lives in backend/api/schema.json
+Primary dataset: dataset you are querying
+Secondary dataset: Dataset used to filter the primary dataset
+
+Filter excercise:
+Primary dataset: zoning
+Secondary dataset: census
+Join Key: geometry
+Join Type: spatial
+Columns: District_Type, Affordable_Housing, Geometry, Municipal_Name, County, Population_Total
+
+3. table_build:
+
+Notebook prints all column names and inspects Shape_Area to confirm units, which is measured in meters. 
+OBJECT_ID is the main hash key used. 
+Turns information columns into a SQL table
+Some simple data cleaning (changes / to _, etc)
+A good bit of effort is put into making the data more readable and pretty.
+Checks to make sure acreage values between the old and new tables are the same.
+
+4. Zoning.py
+
+This is the automated version of the table_build.qmd notebook. The qmd is explained in a way that's easy for a human to read through, and the .py file is just the actual code. 
+Final output names:
+info.parquet
+geom.parquet
+rules.parquet
+colors.parquet
+wide.parquet
+They're named using a loop at the bottom of main()
+
+5. core_functions.py
+
+core_functions.py is a collection of functions used to build filter options and cascading filter trees.
+
+sql_filter_block takes filters from the frontend and metadata from schema.json and turns them into a valid SQL WHERE/JOIN block. 
+
+6. backend/query/zoning.py
+
+This file houses functions used on zoning-related data. The functions contain no data cleaning or SQL construction, the file is basically just a wrapper around the SQL templates and the filter compiler.
+
+SQL is stored in external .sql files, which are loaded in by passing the file to sql_filter_block.
+
+Both of the first two functions are almost identical, and could probably be combined/simplified. If there were more than two functions I'd say write a generic helper, but because there's only two I'm not sure if that would actually save any space.
+
+7. backend/api
+
+the API code receives filter requests from the frontend, converts them into FilterSource objects, and passes them to the query functions, and then returns the JSON or data frames to the frontend. 
+
+The frontend finds what filters a zoning query needs by reading the schema.json file. 
+There isn't anything in the schema about the fourth table build in table_build.qmd because it isn't used for filtering and isn't tidy.
+
+8. Reflection
+
+General philosphy:
+Follow tidy data principles, keep code clean and readable, and make sure the code is reproducible. 
+
+Reflection:
+Everything looked pretty tidy to me. The wide.parquet isn't tidy, but that seems intentional. That being said, I don't really understand why it exists or what it does. I think it would be a good idea to have some more consistent naming conventions, as having more and more people working on the data will probably only make that worse. Schema.json doesn't apear to store column types, which I think could simplify rendering on the frontend. 
+
+I think the most interesting thing I learned was how simple the code is. Obviously it's not simple to write, but as this is my first time working with a github repo of this size, I was worried that it would be a lot more complex than it is. Tidy data being a main goal has made it really easy for me to understand the code and follow along. 
